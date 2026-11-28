@@ -1,20 +1,14 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttemptStatus, ContentStatus, TestType } from "@/lib/generated/prisma/enums";
+import {
+  assertLocalTestDatabaseIdentity,
+  requireLocalTestDatabaseUrl,
+} from "@/lib/testing/test-database";
 
 const configuredDatabaseUrl = process.env.TEST_DATABASE_URL;
-let testDatabaseUrl: string | undefined;
-
-if (configuredDatabaseUrl) {
-  const parsed = new URL(configuredDatabaseUrl);
-  const databaseName = parsed.pathname.replace(/^\/+/, "");
-  const isLocalHost = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
-  if (!isLocalHost || parsed.port !== "55432" || databaseName !== "psycourse_test") {
-    throw new Error(
-      "TEST_DATABASE_URL harus menunjuk ke localhost/127.0.0.1:55432 dengan database psycourse_test.",
-    );
-  }
-  testDatabaseUrl = configuredDatabaseUrl;
-}
+const testDatabaseUrl = configuredDatabaseUrl
+  ? requireLocalTestDatabaseUrl(configuredDatabaseUrl)
+  : undefined;
 
 const runIntegration = Boolean(testDatabaseUrl);
 const suite = describe.skipIf(!runIntegration);
@@ -51,14 +45,7 @@ suite("internal auto-submit HTTP integration", () => {
       Array<{ database_name: string; current_user: string; server_port: number }>
     >`SELECT current_database() AS database_name, current_user, inet_server_port() AS server_port`;
     const [databaseIdentity] = identity;
-    if (
-      !databaseIdentity ||
-      databaseIdentity.database_name !== "psycourse_test" ||
-      databaseIdentity.current_user !== "psycourse_test" ||
-      databaseIdentity.server_port !== 5432
-    ) {
-      throw new Error("Database identity tidak sesuai dengan database testing psycourse_test.");
-    }
+    assertLocalTestDatabaseIdentity(databaseIdentity);
 
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const category = await db.category.create({

@@ -10,9 +10,10 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type TestType } from "../lib/generated/prisma/client";
-import { categories, packages, sampleQuestions } from "../lib/data";
+import { categories, packages } from "../lib/data";
 import { hashPassword } from "../lib/auth/password";
 import { ensurePracticeFixture } from "./practice-fixture";
+import { ensureTest1Placeholder } from "./test1-placeholder";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL belum diisi. Salin .env.example menjadi .env.");
@@ -87,24 +88,10 @@ async function main() {
     await db.package.upsert({ where: { id: p.id }, update: data, create: { id: p.id, ...data } });
   }
 
-  // UI memakai 5 soal contoh yang sama untuk semua tes. Di database cukup ditaruh
-  // di logika-test-1 sebagai placeholder berstatus DRAFT, supaya tidak dianggap
-  // soal resmi. Bank soal asli (100 soal resmi + latihan) diisi tim lewat panel admin.
+  // Placeholder UI hanya dibuat pada slot kosong dan tetap DRAFT; konten yang sudah
+  // ada, termasuk soal admin, tidak diubah oleh seed umum.
   const logikaTest1 = await db.test.findUniqueOrThrow({ where: { slug: "logika-test-1" } });
-  for (const [i, q] of sampleQuestions.entries()) {
-    const data = {
-      teks: q.question,
-      pilihan: q.choices,
-      kunciJawaban: q.answer,
-      penjelasan: q.explanation,
-      dibuatDengan: "Placeholder FE (lib/data.ts)",
-    };
-    await db.question.upsert({
-      where: { testId_urutan: { testId: logikaTest1.id, urutan: i + 1 } },
-      update: data,
-      create: { testId: logikaTest1.id, urutan: i + 1, ...data },
-    });
-  }
+  await ensureTest1Placeholder(db, logikaTest1.id);
 
   // Fixture lokal Practice hanya dibuat bila belum ada soal apa pun, termasuk DRAFT.
   // Soal resmi yang sudah diisi tim tidak disentuh dan seed tetap aman diulang.
