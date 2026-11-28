@@ -5,37 +5,18 @@ import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AttemptStatus, ContentStatus, TestType } from "@/lib/generated/prisma/enums";
+import {
+  assertLocalTestDatabaseIdentity,
+  requireLocalTestDatabaseUrl,
+} from "@/lib/testing/test-database";
 
 const execFileAsync = promisify(execFile);
-const expectedHost = "127.0.0.1";
-const expectedPort = 55432;
-const expectedDatabase = "psycourse_test";
-const expectedUser = "psycourse_test";
 const serverHost = "127.0.0.1";
 const serverPort = 3217;
 const schedulerSecret = `smoke-${crypto.randomUUID()}`;
 
 function requireTestingUrl(): string {
-  const raw = process.env.TEST_DATABASE_URL;
-  if (!raw) throw new Error("TEST_DATABASE_URL wajib diisi untuk smoke test.");
-
-  const parsed = new URL(raw);
-  const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
-  const username = decodeURIComponent(parsed.username);
-  if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") {
-    throw new Error("TEST_DATABASE_URL harus menggunakan PostgreSQL.");
-  }
-  if (
-    parsed.hostname !== expectedHost ||
-    parsed.port !== String(expectedPort) ||
-    database !== expectedDatabase ||
-    username !== expectedUser
-  ) {
-    throw new Error(
-      "TEST_DATABASE_URL harus menunjuk ke 127.0.0.1:55432/psycourse_test sebagai user psycourse_test.",
-    );
-  }
-  return raw;
+  return requireLocalTestDatabaseUrl(process.env.TEST_DATABASE_URL);
 }
 
 async function assertPortAvailable(): Promise<void> {
@@ -160,14 +141,7 @@ async function assertDatabaseIdentity(db: Database): Promise<void> {
   const identity = await db.$queryRaw<
     Array<{ database_name: string; current_user: string; server_port: number }>
   >`SELECT current_database() AS database_name, current_user, inet_server_port() AS server_port`;
-  const [databaseIdentity] = identity;
-  if (
-    databaseIdentity?.database_name !== expectedDatabase ||
-    databaseIdentity.current_user !== expectedUser ||
-    databaseIdentity.server_port !== 5432
-  ) {
-    throw new Error("Identitas database smoke test tidak sesuai.");
-  }
+  assertLocalTestDatabaseIdentity(identity[0]);
 }
 
 async function assertNoForeignExpiredAttempts(db: Database, ownedAttemptId?: string): Promise<void> {

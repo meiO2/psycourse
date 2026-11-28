@@ -1,7 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AttemptStatus } from "@/lib/generated/prisma/enums";
 
-const { dbMock, accessMock, state } = vi.hoisted(() => {
+const { dbMock, accessMock, state, testQuestions } = vi.hoisted(() => {
+  const testQuestions = [
+    {
+      id: "question-1",
+      urutan: 1,
+      teks: "Pilih jawaban.",
+      pilihan: ["A", "B"],
+      kunciJawaban: 1,
+      status: "AKTIF",
+    },
+    {
+      id: "question-2",
+      urutan: 2,
+      teks: "Pilih jawaban kedua.",
+      pilihan: ["A", "B"],
+      kunciJawaban: 0,
+      status: "AKTIF",
+    },
+  ];
   const state = {
     test: {
       id: "test-1",
@@ -11,24 +29,7 @@ const { dbMock, accessMock, state } = vi.hoisted(() => {
       timerDetik: null as number | null,
       status: "AKTIF",
       category: { slug: "category", judul: "Category" },
-      questions: [
-        {
-          id: "question-1",
-          urutan: 1,
-          teks: "Pilih jawaban.",
-          pilihan: ["A", "B"],
-          kunciJawaban: 1,
-          status: "AKTIF",
-        },
-        {
-          id: "question-2",
-          urutan: 2,
-          teks: "Pilih jawaban kedua.",
-          pilihan: ["A", "B"],
-          kunciJawaban: 0,
-          status: "AKTIF",
-        },
-      ],
+      questions: testQuestions,
     },
     attempt: null as null | {
       id: string;
@@ -127,13 +128,13 @@ const { dbMock, accessMock, state } = vi.hoisted(() => {
     $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
   };
 
-  return { dbMock, accessMock: { assertQuizAccess: vi.fn(async () => undefined) }, state };
+  return { dbMock, accessMock: { assertQuizAccess: vi.fn(async () => undefined) }, state, testQuestions };
 });
 
 vi.mock("@/lib/db", () => ({ db: dbMock }));
 vi.mock("./access", () => accessMock);
 
-import { getAttempt, saveAnswer, startAttempt, submitAttempt } from "./service";
+import { getAttempt, getTest, saveAnswer, startAttempt, submitAttempt } from "./service";
 import { toPublicQuestion } from "./question-mapper";
 import { calculateScore } from "./scoring";
 
@@ -152,6 +153,7 @@ describe("quiz service", () => {
     vi.setSystemTime(startedAt);
     configureTest("TEST_1", null);
     state.attempt = null;
+    state.test.questions = testQuestions.map((question) => ({ ...question }));
     vi.clearAllMocks();
   });
 
@@ -290,5 +292,14 @@ describe("quiz service", () => {
     });
     expect(publicQuestion).not.toHaveProperty("kunciJawaban");
     expect(publicQuestion).not.toHaveProperty("penjelasan");
+  });
+
+  it("keeps NO_ACTIVE_QUESTIONS validation when a test has no active questions", async () => {
+    state.test.questions = [];
+
+    await expect(getTest(state.test.slug)).rejects.toMatchObject({
+      code: "NO_ACTIVE_QUESTIONS",
+      status: 409,
+    });
   });
 });

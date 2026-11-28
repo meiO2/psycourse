@@ -1,28 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ContentStatus, TestType } from "../lib/generated/prisma/enums";
 import { sampleQuestions } from "../lib/data";
+import {
+  assertLocalTestDatabaseIdentity,
+  requireLocalTestDatabaseUrl,
+} from "../lib/testing/test-database";
 import { ensurePracticeFixture } from "./practice-fixture";
 
 const configuredDatabaseUrl = process.env.TEST_DATABASE_URL;
-let testDatabaseUrl: string | undefined;
-
-if (configuredDatabaseUrl) {
-  const parsed = new URL(configuredDatabaseUrl);
-  const databaseName = parsed.pathname.replace(/^\/+/, "");
-  const username = decodeURIComponent(parsed.username);
-  if (
-    (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") ||
-    parsed.hostname !== "127.0.0.1" ||
-    parsed.port !== "55432" ||
-    databaseName !== "psycourse_test" ||
-    username !== "psycourse_test"
-  ) {
-    throw new Error(
-      "TEST_DATABASE_URL harus menunjuk ke postgresql://psycourse_test@127.0.0.1:55432/psycourse_test.",
-    );
-  }
-  testDatabaseUrl = configuredDatabaseUrl;
-}
+const testDatabaseUrl = configuredDatabaseUrl
+  ? requireLocalTestDatabaseUrl(configuredDatabaseUrl)
+  : undefined;
 
 const runIntegration = Boolean(testDatabaseUrl);
 const suite = describe.skipIf(!runIntegration);
@@ -48,13 +36,7 @@ suite("Practice fixture integration", () => {
       Array<{ database_name: string; current_user: string; server_port: number }>
     >`SELECT current_database() AS database_name, current_user, inet_server_port() AS server_port`;
     const [databaseIdentity] = identity;
-    if (
-      databaseIdentity?.database_name !== "psycourse_test" ||
-      databaseIdentity.current_user !== "psycourse_test" ||
-      databaseIdentity.server_port !== 5432
-    ) {
-      throw new Error("Database identity tidak sesuai dengan database testing Practice.");
-    }
+    assertLocalTestDatabaseIdentity(databaseIdentity);
 
     const suffix = `practice-fixture-${Date.now()}-${crypto.randomUUID()}`;
     const emptyCategory = await db.category.create({
