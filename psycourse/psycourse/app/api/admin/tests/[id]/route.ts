@@ -17,7 +17,7 @@ export const PATCH = withErrors(async (request, { params }: RouteContext) => {
 
   const test = await db.test.findUnique({
     where: { id },
-    select: { id: true, tipe: true },
+    select: { id: true, tipe: true, _count: { select: { questions: true } } },
   });
   if (!test) return apiError("TEST_NOT_FOUND", "Versi tes tidak ditemukan.", 404);
 
@@ -25,6 +25,9 @@ export const PATCH = withErrors(async (request, { params }: RouteContext) => {
   if ("status" in body) {
     if (typeof body.status !== "string" || !isContentStatus(body.status)) {
       return validationError("Status harus Draft, Aktif, atau Nonaktif.");
+    }
+    if (body.status === ContentStatus.AKTIF && test._count.questions === 0) {
+      return validationError("Versi tes harus memiliki minimal satu soal sebelum diaktifkan.");
     }
     data.status = body.status;
   }

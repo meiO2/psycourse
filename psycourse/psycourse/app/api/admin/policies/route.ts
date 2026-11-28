@@ -64,7 +64,7 @@ export const POST = withErrors(async (request) => {
 
   const type = typeof body.type === "string" ? body.type : "";
   const version = typeof body.version === "string" ? body.version.trim() : "";
-  const content = readPolicyContent(body.content);
+  const content = "content" in body ? readPolicyContent(body.content) : null;
   const rawStatus = typeof body.status === "string" ? body.status : PolicyStatus.DRAFT;
 
   if (!isPolicyType(type)) return validationError("Jenis dokumen hukum tidak valid.");

@@ -20,7 +20,9 @@ export const GET = withErrors(async (request) => {
     return apiError("UNAUTHENTICATED", "Silakan masuk terlebih dahulu.", 401);
   }
   await requireAdmin();
+  const categoryId = new URL(request.url).searchParams.get("categoryId")?.trim();
   const questions = await db.question.findMany({
+    where: categoryId ? { test: { categoryId } } : undefined,
     orderBy: [{ createdAt: "desc" }, { urutan: "asc" }],
     take: 500,
     select: {
@@ -86,8 +88,11 @@ export const POST = withErrors(async (request) => {
 
   if (!testId) return validationError("Pilih kategori dan tes tujuan.");
   if (!teks || teks.length > 5000) return validationError("Pertanyaan wajib diisi (maksimal 5.000 karakter).");
-  if (pilihan.length < 2 || pilihan.length > 10 || pilihan.some((choice) => !choice || choice.length > 500)) {
-    return validationError("Isi 2–10 pilihan jawaban yang tidak kosong (maksimal 500 karakter per pilihan).");
+  if (pilihan.length !== 4 || pilihan.some((choice) => !choice || choice.length > 500)) {
+    return validationError("Isi tepat 4 pilihan jawaban yang tidak kosong (maksimal 500 karakter per pilihan).");
+  }
+  if (new Set(pilihan.map((choice) => choice.toLocaleLowerCase("id-ID"))).size !== pilihan.length) {
+    return validationError("Setiap pilihan jawaban harus berbeda.");
   }
   if (!Number.isInteger(answer) || typeof answer !== "number" || answer < 1 || answer > pilihan.length) {
     return validationError(`Jawaban benar harus berupa nomor pilihan 1–${pilihan.length}.`);
