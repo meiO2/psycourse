@@ -10,14 +10,14 @@ function isContentStatus(value: string): value is ContentStatus {
 }
 
 export const PATCH = withErrors(async (request, { params }: RouteContext) => {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const { id } = await params;
   const body = await readJson(request);
   if (!body) return validationError("Data versi tes tidak valid.");
 
   const test = await db.test.findUnique({
     where: { id },
-    select: { id: true, tipe: true, _count: { select: { questions: true } } },
+    select: { id: true, tipe: true, status: true, _count: { select: { questions: true } } },
   });
   if (!test) return apiError("TEST_NOT_FOUND", "Versi tes tidak ditemukan.", 404);
 
@@ -50,10 +50,26 @@ export const PATCH = withErrors(async (request, { params }: RouteContext) => {
   }
   if (Object.keys(data).length === 0) return validationError("Tidak ada konfigurasi yang diubah.");
 
-  const updated = await db.test.update({
-    where: { id },
-    data,
-    select: { id: true, status: true, timerDetik: true },
+  const updated = await db.$transaction(async (transaction) => {
+    const result = await transaction.test.update({
+      where: { id },
+      data,
+      select: { id: true, status: true, timerDetik: true },
+    });
+
+    if (data.status !== undefined && data.status !== test.status) {
+      await transaction.adminAuditLog.create({
+        data: {
+          actorId: admin.id,
+          resourceType: "test",
+          resourceId: id,
+          action: "test.status.changed",
+          details: { from: test.status, to: data.status },
+        },
+      });
+    }
+
+    return result;
   });
   return Response.json(updated);
 });

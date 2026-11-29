@@ -1,8 +1,8 @@
-"use client";
-
+﻿"use client";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { PageIntro } from "@/components/UI";
 
 type Section = { title: string; body: string };
@@ -11,7 +11,9 @@ type PublishedPolicy = { version: string; id: string; en: string; publishedAt: s
 type LegalDocumentPageProps = {
   type: "terms" | "privacy";
   title: string;
+  titleEn: string;
   description: string;
+  descriptionEn: string;
   updatedAt: string;
   draftNotice: string;
   fallbackId: Section[];
@@ -19,10 +21,29 @@ type LegalDocumentPageProps = {
   otherDocument: { href: string; label: string };
 };
 
+// Mendengarkan perubahan bahasa dari LanguageSwitcher (localStorage + event).
+// Tetap kompatibel dengan kedua nama kunci yang dipakai di repo.
+function useLanguageFlag(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      window.addEventListener("storage", onChange);
+      window.addEventListener("psycourse-language-change", onChange);
+      return () => {
+        window.removeEventListener("storage", onChange);
+        window.removeEventListener("psycourse-language-change", onChange);
+      };
+    },
+    () => localStorage.getItem("psycourse-language") === "en",
+    () => false,
+  );
+}
+
 export function LegalDocumentPage({
   type,
   title,
+  titleEn,
   description,
+  descriptionEn,
   updatedAt,
   draftNotice,
   fallbackId,
@@ -31,6 +52,7 @@ export function LegalDocumentPage({
 }: LegalDocumentPageProps) {
   const [published, setPublished] = useState<PublishedPolicy | null>(null);
   const [loadError, setLoadError] = useState("");
+  const english = useLanguageFlag();
 
   useEffect(() => {
     let active = true;
@@ -49,7 +71,6 @@ export function LegalDocumentPage({
         if (active) setLoadError(error instanceof Error ? error.message : "Gagal memuat dokumen hukum terbaru.");
       }
     }
-
     void loadPublishedPolicy();
     return () => {
       active = false;
@@ -60,6 +81,12 @@ export function LegalDocumentPage({
     ? new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(new Date(published.publishedAt))
     : null;
 
+  const splitParagraphs = (text: string): Section[] => text.split(/\r?\n(?:[ \t]*\r?\n)+/).filter(Boolean).map((chunk) => { const sep = chunk.indexOf("\n"); const firstLine = sep === -1 ? chunk : chunk.slice(0, sep); const isHeading = /^\d+[\.\)]\s|^(Terakhir|Last)/.test(firstLine.trim()); if (isHeading && sep !== -1) { return { title: firstLine.trim(), body: chunk.slice(sep + 1).trim() }; } return { title: "", body: chunk.trim() }; });
+
+  // Konten yang dirender: satu bahasa saja sesuai toggle.
+  const shownId = published ? splitParagraphs(published.id) : fallbackId;
+  const shownEn = published ? splitParagraphs(published.en) : fallbackEn;
+
   return (
     <div className="app-shell">
       <header className="app-topbar">
@@ -67,48 +94,58 @@ export function LegalDocumentPage({
           <Link href="/" aria-label="PsyCourse home">
             <Image src="/psycourse-logo.png" alt="PsyCourse" width={145} height={55} />
           </Link>
-          <Link href="/register" className="button button-primary">
-            Buat akun / Create account
-          </Link>
+          <div className="topbar-right">
+            <Link href="/register" className="button button-primary">
+              {english ? "Create account" : "Buat akun"}
+            </Link>
+            <LanguageSwitcher />
+          </div>
         </div>
       </header>
       <main className="app-main">
         <div className="container legal-copy">
-          <PageIntro eyebrow="LEGAL / HUKUM" title={title} description={description} />
-          {loadError && <div className="notice warning" role="alert">{loadError} Menampilkan salinan dokumen yang tersedia.</div>}
-          {published ? (
+          <PageIntro
+            eyebrow="LEGAL / HUKUM"
+            title={english ? titleEn : title}
+            description={english ? descriptionEn : description}
+          />
+          {loadError && (
+            <div className="notice warning" role="alert">
+              {loadError} {english ? "Showing the available copy of the document." : "Menampilkan salinan dokumen yang tersedia."}
+            </div>
+          )}
+          {english ? (
             <>
-              <p>
-                <strong>Versi:</strong> {published.version}
-                {publishedDate && <> · <strong>Diterbitkan:</strong> {publishedDate}</>}
-              </p>
-              <h2>Versi Bahasa Indonesia</h2>
-              {published.id.split(/\r?\n(?:[ \t]*\r?\n)+/).filter(Boolean).map((paragraph, index) => (
-                <p key={`id-${index}-${paragraph.slice(0, 24)}`} style={{ whiteSpace: "pre-wrap" }}>{paragraph}</p>
-              ))}
-              <h2>English version</h2>
-              {published.en.split(/\r?\n(?:[ \t]*\r?\n)+/).filter(Boolean).map((paragraph, index) => (
-                <p key={`en-${index}-${paragraph.slice(0, 24)}`} style={{ whiteSpace: "pre-wrap" }}>{paragraph}</p>
+              {published ? (
+                <p>
+                  <strong>Version:</strong> {published.version}
+                  {publishedDate && <> · <strong>Published:</strong> {publishedDate}</>}
+                </p>
+              ) : (
+                <>
+                  <div className="notice warning">{draftNotice}</div>
+                  <p><strong>Last updated:</strong> {updatedAt}</p>
+                </>
+              )}
+              {shownEn.map((paragraph, index) => (
+                <p key={`en-${index}`} style={{ whiteSpace: "pre-wrap" }}>{paragraph.title && <strong>{paragraph.title}</strong>}{paragraph.title ? " " : ""}{paragraph.body}</p>
               ))}
             </>
           ) : (
             <>
-              <div className="notice warning">{draftNotice}</div>
-              <h2>Versi Bahasa Indonesia</h2>
-              <p><strong>Terakhir diperbarui:</strong> {updatedAt}</p>
-              {fallbackId.map((section) => (
-                <section key={section.title}>
-                  <h2>{section.title}</h2>
-                  <p>{section.body}</p>
-                </section>
-              ))}
-              <h2>English version</h2>
-              <p><strong>Last updated:</strong> {updatedAt}</p>
-              {fallbackEn.map((section) => (
-                <section key={section.title}>
-                  <h2>{section.title}</h2>
-                  <p>{section.body}</p>
-                </section>
+              {published ? (
+                <p>
+                  <strong>Versi:</strong> {published.version}
+                  {publishedDate && <> · <strong>Diterbitkan:</strong> {publishedDate}</>}
+                </p>
+              ) : (
+                <>
+                  <div className="notice warning">{draftNotice}</div>
+                  <p><strong>Terakhir diperbarui:</strong> {updatedAt}</p>
+                </>
+              )}
+              {shownId.map((paragraph, index) => (
+                <p key={`id-${index}`} style={{ whiteSpace: "pre-wrap" }}>{paragraph.title && <strong>{paragraph.title}</strong>}{paragraph.title ? " " : ""}{paragraph.body}</p>
               ))}
             </>
           )}

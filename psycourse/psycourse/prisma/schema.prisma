@@ -101,6 +101,20 @@ model AccessLog {
   @@index([actorId])
 }
 
+model AdminAuditLog {
+  id           String   @id @default(cuid())
+  actorId      String
+  resourceType String
+  resourceId   String
+  action       String
+  details      Json?
+  createdAt    DateTime @default(now())
+
+  @@index([actorId])
+  @@index([resourceType, resourceId])
+  @@index([createdAt])
+}
+
 // ============================================================================
 // Konten belajar, paket, pembayaran, hasil tes, dan kebijakan.
 // Dibuat dari kebutuhan data UI (lib/data.ts, halaman courses, tests, results,

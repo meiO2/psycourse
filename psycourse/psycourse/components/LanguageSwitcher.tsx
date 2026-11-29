@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 
@@ -89,7 +89,6 @@ export default function LanguageSwitcher() {
   const pathname = usePathname();
   const english = useSyncExternalStore(subscribeLanguage, getEnglish, getEnglishOnServer);
   useEffect(() => {
-    if (pathname === "/terms" || pathname === "/privacy") return;
     let observer: MutationObserver | undefined;
     const cancel = afterHydration(() => {
       document.documentElement.lang = english ? "en" : "id";
@@ -106,6 +105,5 @@ export default function LanguageSwitcher() {
     localStorage.setItem("psycourse-language", english ? "id" : "en");
     window.dispatchEvent(new Event(LANGUAGE_EVENT));
   }
-  if (pathname === "/terms" || pathname === "/privacy") return null;
-  return <button type="button" className="language-switcher" onClick={toggle} aria-label="Switch language">{english ? "🇬🇧 EN" : "🇮🇩 ID"} <span>⌄</span></button>;
+  return <button type="button" className="language-switcher" onClick={toggle} aria-label="Switch language">{english ? "ðŸ‡¬ðŸ‡§ EN" : "ðŸ‡®ðŸ‡© ID"} <span>âŒ„</span></button>;
 }
