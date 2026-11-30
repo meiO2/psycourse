@@ -4,6 +4,7 @@ export class QuizError extends Error {
       | "TEST_NOT_FOUND"
       | "NO_ACTIVE_QUESTIONS"
       | "ATTEMPT_NOT_FOUND"
+      | "ATTEMPT_RECOVERY_CONFLICT"
       | "ATTEMPT_FINISHED"
       | "ATTEMPT_EXPIRED"
       | "INVALID_QUESTION"

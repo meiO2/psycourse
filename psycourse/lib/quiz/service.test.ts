@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AttemptStatus } from "@/lib/generated/prisma/enums";
 
-const { dbMock, accessMock, state, testQuestions } = vi.hoisted(() => {
+const { dbMock, txMock, accessMock, state, testQuestions } = vi.hoisted(() => {
   const testQuestions = [
     {
       id: "question-1",
@@ -62,11 +62,21 @@ const { dbMock, accessMock, state, testQuestions } = vi.hoisted(() => {
 
   const tx = {
     $queryRaw: vi.fn(async (_query: TemplateStringsArray, ...values: unknown[]) => {
+      if (_query.join("").includes('FROM "User"')) return [{ id: values[0] }];
       if (!state.attempt) return [];
       const requestedUserId = values[1];
       return requestedUserId !== undefined && requestedUserId !== state.attempt.userId ? [] : [{ id: state.attempt.id }];
     }),
     attempt: {
+      findMany: vi.fn(async ({ where }: { where: { userId: string; testId: string; status: string } }) => {
+        const attempt = state.attempt;
+        return attempt && attempt.userId === where.userId && attempt.testId === where.testId && attempt.status === where.status
+          ? [{ id: attempt.id }] : [];
+      }),
+      create: vi.fn(async ({ data }: { data: Omit<NonNullable<typeof state.attempt>, "id" | "skor" | "selesaiPada" | "answers"> }) => {
+        state.attempt = { ...data, id: "attempt-1", skor: null, selesaiPada: null, answers: [] };
+        return state.attempt;
+      }),
       findUniqueOrThrow: vi.fn(async () => {
         if (!state.attempt) throw new Error("attempt missing");
         return {
@@ -107,16 +117,6 @@ const { dbMock, accessMock, state, testQuestions } = vi.hoisted(() => {
       findFirst: vi.fn(async () => state.test),
     },
     attempt: {
-      create: vi.fn(async ({ data }: { data: Omit<NonNullable<typeof state.attempt>, "id" | "skor" | "selesaiPada" | "answers"> }) => {
-        state.attempt = {
-          ...data,
-          id: "attempt-1",
-          skor: null,
-          selesaiPada: null,
-          answers: [],
-        };
-        return state.attempt;
-      }),
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) => {
         if (!state.attempt || state.attempt.id !== where.id || state.attempt.userId !== where.userId) return null;
         return attemptWithTest();
@@ -125,10 +125,13 @@ const { dbMock, accessMock, state, testQuestions } = vi.hoisted(() => {
     question: {
       findMany: vi.fn(async () => state.test.questions),
     },
-    $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)),
+    $transaction: vi.fn(async (callback: (transaction: typeof tx) => Promise<unknown>, options?: { isolationLevel: string }) => {
+      void options;
+      return callback(tx);
+    }),
   };
 
-  return { dbMock, accessMock: { assertQuizAccess: vi.fn(async () => undefined) }, state, testQuestions };
+  return { dbMock, txMock: tx, accessMock: { assertQuizAccess: vi.fn(async () => undefined) }, state, testQuestions };
 });
 
 vi.mock("@/lib/db", () => ({ db: dbMock }));
@@ -142,7 +145,7 @@ const userId = "user-1";
 const otherUserId = "user-2";
 const startedAt = new Date("2026-11-04T09:00:00.000Z");
 
-function configureTest(tipe: "TEST_1" | "TEST_2", timerDetik: number | null) {
+function configureTest(tipe: "TEST_1" | "TEST_2" | "PRACTICE", timerDetik: number | null) {
   state.test.tipe = tipe;
   state.test.timerDetik = timerDetik;
 }
@@ -172,6 +175,130 @@ describe("quiz service", () => {
 
     expect(result.attempt.deadlineAt).toEqual(new Date("2026-11-04T09:01:00.000Z"));
     expect(state.attempt?.deadlineAt).toEqual(result.attempt.deadlineAt);
+  });
+
+  it.each(["TEST_1", "TEST_2", "PRACTICE"] as const)("resumes %s with stored answers and unchanged attempt fields", async (tipe) => {
+    configureTest(tipe, tipe === "TEST_2" ? 60 : null);
+    const started = await startAttempt(userId, state.test.slug);
+    await saveAnswer(userId, started.attempt.id, "question-2", 0);
+    vi.setSystemTime(new Date(startedAt.getTime() + 30_000));
+    // totalSoal is a snapshot, not the current bank size.
+    state.test.questions = [testQuestions[1]];
+
+    const resumed = await startAttempt(userId, state.test.slug);
+
+    expect(resumed.attempt).toEqual(started.attempt);
+    expect(resumed.answers).toEqual([{ questionId: "question-2", pilihan: 0 }]);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(1);
+    expect(accessMock.assertQuizAccess).toHaveBeenCalledTimes(2);
+    expect(resumed.questions[0]).not.toHaveProperty("kunciJawaban");
+    expect(resumed.answers[0]).not.toHaveProperty("question");
+  });
+
+  it("never recovers another user's answers", async () => {
+    await startAttempt(userId, state.test.slug);
+    await saveAnswer(userId, "attempt-1", "question-1", 1);
+    const other = await startAttempt(otherUserId, state.test.slug);
+    expect(other.answers).toEqual([]);
+    expect(state.attempt?.userId).toBe(otherUserId);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(2);
+    expect(txMock.attempt.findMany).toHaveBeenLastCalledWith({
+      where: { userId: otherUserId, testId: state.test.id, status: "BERLANGSUNG" },
+      select: { id: true }, take: 2,
+    });
+  });
+
+  it("does not resume an attempt for a different test", async () => {
+    await startAttempt(userId, state.test.slug);
+    state.attempt!.testId = "different-test";
+    await startAttempt(userId, state.test.slug);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(2);
+    expect(state.attempt?.testId).toBe(state.test.id);
+  });
+
+  it("keeps access checks before recovery and creation", async () => {
+    await startAttempt(userId, state.test.slug);
+    accessMock.assertQuizAccess.mockRejectedValueOnce(new Error("access denied"));
+    await expect(startAttempt(userId, state.test.slug)).rejects.toThrow("access denied");
+    expect(dbMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("finalizes an expired recovery without creating a replacement", async () => {
+    configureTest("TEST_2", 60);
+    const started = await startAttempt(userId, state.test.slug);
+    await saveAnswer(userId, "attempt-1", "question-2", 0);
+    vi.setSystemTime(new Date(startedAt.getTime() + 60_000));
+
+    const resumed = await startAttempt(userId, state.test.slug);
+
+    expect(resumed.attempt).toEqual({ ...started.attempt, status: "KEDALUWARSA" });
+    expect(resumed.answers).toEqual([{ questionId: "question-2", pilihan: 0 }]);
+    expect(state.attempt?.skor).toBe(1);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(1);
+    expect(txMock.attempt.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an attempt finalized while waiting for its lock", async () => {
+    const started = await startAttempt(userId, state.test.slug);
+    txMock.$queryRaw.mockResolvedValueOnce([{ id: userId }]);
+    txMock.$queryRaw.mockImplementationOnce(async () => {
+      state.attempt!.status = "SELESAI";
+      return [{ id: started.attempt.id }];
+    });
+    const resumed = await startAttempt(userId, state.test.slug);
+    expect(resumed.attempt.status).toBe("SELESAI");
+    expect(resumed.attempt.id).toBe(started.attempt.id);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(1);
+    expect(txMock.attempt.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects ambiguous recovery without selecting or modifying old duplicates", async () => {
+    txMock.attempt.findMany.mockResolvedValueOnce([{ id: "old-1" }, { id: "old-2" }]);
+    await expect(startAttempt(userId, state.test.slug)).rejects.toMatchObject({
+      code: "ATTEMPT_RECOVERY_CONFLICT", status: 409,
+    });
+    expect(txMock.attempt.create).not.toHaveBeenCalled();
+    expect(txMock.attempt.update).not.toHaveBeenCalled();
+    expect(txMock.attempt.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("allows a new Practice attempt after completion", async () => {
+    configureTest("PRACTICE", null);
+    await startAttempt(userId, state.test.slug);
+    await submitAttempt(userId, "attempt-1");
+    const next = await startAttempt(userId, state.test.slug);
+    expect(next.attempt.status).toBe("BERLANGSUNG");
+    expect(next.answers).toEqual([]);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates once for concurrent starts under a simulated transaction mutex (not PostgreSQL verification)", async () => {
+    let queue = Promise.resolve();
+    const serialized: typeof dbMock.$transaction = vi.fn(async (callback) => {
+      const previous = queue;
+      let release!: () => void;
+      queue = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      try { return await callback(txMock); }
+      finally { release(); }
+    });
+    dbMock.$transaction.mockImplementationOnce(serialized).mockImplementationOnce(serialized);
+
+    const [first, second] = await Promise.all([
+      startAttempt(userId, state.test.slug), startAttempt(userId, state.test.slug),
+    ]);
+
+    expect(first.attempt.id).toBe(second.attempt.id);
+    expect(txMock.attempt.create).toHaveBeenCalledTimes(1);
+    expect(dbMock.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "ReadCommitted" });
+    const [sql, lockUserId] = txMock.$queryRaw.mock.calls[0];
+    expect(sql.join("")).toContain('FROM "User" WHERE "id" = ');
+    expect(sql.join("")).toContain("FOR UPDATE");
+    expect(lockUserId).toBe(userId);
+    expect(txMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(txMock.attempt.findMany.mock.invocationCallOrder[0]);
+    expect(txMock.attempt.findMany.mock.invocationCallOrder[0]).toBeLessThan(txMock.attempt.create.mock.invocationCallOrder[0]);
+    expect(txMock.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(txMock.attempt.findMany.mock.invocationCallOrder[1]);
   });
 
   it("saves an answer before the Test 2 deadline", async () => {
