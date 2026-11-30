@@ -129,17 +129,44 @@ export async function getTest(slug: string) {
 export async function startAttempt(userId: string, slug: string) {
   const test = await activeTest(slug);
   await assertQuizAccess(userId, test);
-  const mulaiPada = new Date();
-  const attempt = await db.attempt.create({
-    data: {
-      userId,
-      testId: test.id,
-      status: AttemptStatus.BERLANGSUNG,
-      mulaiPada,
-      deadlineAt: deadlineFor(test.tipe, test.timerDetik, mulaiPada),
-      totalSoal: test.questions.length,
-    },
-  });
+  const attempt = await db.$transaction(async (tx) => {
+    // Lock a stable parent even when no attempt exists yet. Every start request
+    // for this user performs lookup/create after acquiring this same lock.
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    const existing = await tx.attempt.findMany({
+      where: { userId, testId: test.id, status: AttemptStatus.BERLANGSUNG },
+      select: { id: true },
+      take: 2,
+    });
+    if (existing.length > 1) {
+      throw new QuizError("ATTEMPT_RECOVERY_CONFLICT", 409, "Ada beberapa percobaan berlangsung. Hubungi pengelola untuk memulihkan percobaan.");
+    }
+    const include = { answers: { select: { questionId: true, pilihan: true } } };
+    if (existing.length === 1) {
+      // Use the same attempt lock as save/submit. Re-read after waiting because
+      // submit or the scheduler may have finalized this attempt in the meantime.
+      const attemptId = existing[0].id;
+      await lockAttempt(tx, attemptId, userId);
+      const current = await tx.attempt.findUniqueOrThrow({ where: { id: attemptId }, include });
+      if (current.status === AttemptStatus.BERLANGSUNG && isPastDeadline(current.deadlineAt, new Date())) {
+        await finalizeLockedAttempt(tx, attemptId, AttemptStatus.KEDALUWARSA);
+        return tx.attempt.findUniqueOrThrow({ where: { id: attemptId }, include });
+      }
+      return current;
+    }
+    const mulaiPada = new Date();
+    return tx.attempt.create({
+      data: {
+        userId,
+        testId: test.id,
+        status: AttemptStatus.BERLANGSUNG,
+        mulaiPada,
+        deadlineAt: deadlineFor(test.tipe, test.timerDetik, mulaiPada),
+        totalSoal: test.questions.length,
+      },
+      include,
+    });
+  }, { isolationLevel: "ReadCommitted" });
   return {
     attempt: {
       id: attempt.id,
@@ -150,6 +177,7 @@ export async function startAttempt(userId: string, slug: string) {
     },
     test: { id: test.id, slug: test.slug, tipe: test.tipe, timerDetik: test.timerDetik, category: test.category },
     questions: test.questions.map(toPublicQuestion),
+    answers: attempt.answers.map(({ questionId, pilihan }) => ({ questionId, pilihan })),
     serverNow: new Date(),
   };
 }
