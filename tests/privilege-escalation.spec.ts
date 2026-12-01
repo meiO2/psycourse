@@ -1,4 +1,4 @@
-﻿// Test eskalasi privilege: penyisipan field role ADMIN lewat API publik.
+// Test eskalasi privilege: penyisipan field role ADMIN lewat API publik.
 // Membuktikan bahwa field `role` yang disisipkan klien diabaikan server:
 // 1. Register dengan role=ADMIN -> akun tetap USER
 // 2. PATCH /api/me dengan role=ADMIN -> role tidak berubah
@@ -60,7 +60,7 @@ test('PATCH /api/me dengan field role=ADMIN tidak mengubah role tersimpan', asyn
   expect(after.role, 'role tersimpan di database tetap USER').toBe('USER');
 });
 
-test('akun USER dengan penyisipan role tetap tidak punya akses admin', async () => {
+test('akun USER dengan penyisipan role tetap tidak punya akses admin', async ({ page }) => {
   const context = await pwRequest.newContext({ baseURL: BASE_URL });
   const login = await context.post(`${BASE_URL}/api/auth/login`, {
     data: {
@@ -81,4 +81,17 @@ test('akun USER dengan penyisipan role tetap tidak punya akses admin', async () 
     data: { status: 'AKTIF' },
   });
   expect(patchTest.status()).toBe(403);
+
+  const pageLogin = await page.request.post(`${BASE_URL}/api/auth/login`, {
+    data: {
+      email: envs.STUDENT_EMAIL || 'siswa.demo@example.com',
+      password: envs.STUDENT_PASSWORD || 'demo-password-123',
+    },
+  });
+  expect(pageLogin.status(), `login siswa untuk dashboard gagal: ${await pageLogin.text()}`).toBeLessThan(400);
+
+  const dashboard = await page.goto(`${BASE_URL}/admin/dashboard`);
+  expect(dashboard?.status(), 'halaman dashboard admin harus mengembalikan 403').toBe(403);
+  await expect(page.getByRole('alert')).toContainText('Anda tidak memiliki izin untuk mengakses halaman administrator.');
+  await expect(page.getByRole('heading', { name: 'Dashboard admin' })).toHaveCount(0);
 });
