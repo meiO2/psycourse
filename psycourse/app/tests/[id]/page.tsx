@@ -50,6 +50,7 @@ function TestInner() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [error, setError] = useState("");
   const submitStarted = useRef(false);
   const serverOffset = useRef(0);
@@ -64,34 +65,17 @@ function TestInner() {
         throw new Error(testData?.error?.message || testData?.message || "Detail tes tidak dapat dimuat.");
       }
 
-      const storageKey = `psycourse-attempt-${id}`;
-      const savedAttemptId = sessionStorage.getItem(storageKey);
-      let payload: AttemptPayload | null = null;
-
-      if (savedAttemptId) {
-        const existingResponse = await fetch(`/api/attempts/${encodeURIComponent(savedAttemptId)}`, {
-          cache: "no-store",
-        });
-        if (existingResponse.ok) {
-          payload = await existingResponse.json();
-        } else {
-          sessionStorage.removeItem(storageKey);
-        }
+      const response = await fetch(`/api/tests/${encodeURIComponent(id)}/attempts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error?.message || data?.message || "Tes belum dapat dimulai. Coba lagi.");
       }
-
-      if (!payload) {
-        const response = await fetch(`/api/tests/${encodeURIComponent(id)}/attempts`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          cache: "no-store",
-        });
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data?.error?.message || data?.message || "Tes belum dapat dimulai. Coba lagi.");
-        }
-        payload = data;
-        sessionStorage.setItem(storageKey, payload.attempt.id);
-      }
+      const payload: AttemptPayload = data;
+      sessionStorage.setItem(`psycourse-attempt-${id}`, payload.attempt.id);
 
       if (payload.attempt.status !== "BERLANGSUNG") {
         router.replace(`/results/${payload.attempt.id}`);
@@ -114,7 +98,10 @@ function TestInner() {
   }, [id, router]);
 
   useEffect(() => {
-    void loadAttempt();
+    const frame = window.requestAnimationFrame(() => {
+      void loadAttempt();
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [loadAttempt]);
 
   const submit = useCallback(async () => {
@@ -199,6 +186,24 @@ function TestInner() {
 
   const answeredCount = Object.keys(answers).length;
   const isLastQuestion = index === attempt.questions.length - 1;
+  const unansweredCount = attempt.questions.filter((item) => answers[item.id] === undefined).length;
+
+  const manualSubmit = () => {
+    if (isPractice) {
+      if (answers[question.id] === undefined) {
+        setError("Silakan pilih jawaban terlebih dahulu sebelum menyelesaikan latihan.");
+        return;
+      }
+      if (unansweredCount > 0) {
+        setError("Silakan jawab semua soal latihan sebelum menyelesaikan.");
+        return;
+      }
+    } else if (unansweredCount > 0) {
+      setConfirmSubmit(true);
+      return;
+    }
+    void submit();
+  };
 
   return (
     <div className="app-shell">
@@ -261,11 +266,21 @@ function TestInner() {
                 <ChevronLeft size={16}/> Sebelumnya
               </Button>
               {isLastQuestion ? (
-                <Button disabled={saving || submitting} onClick={() => void submit()}>
+                <Button disabled={saving || submitting} onClick={manualSubmit}>
                   {submitting ? "Mengirim..." : <><Flag size={15}/> {isPractice ? "Selesai latihan" : "Kirim jawaban"}</>}
                 </Button>
               ) : (
-                <Button disabled={saving || submitting} onClick={() => setIndex((current) => Math.min(attempt.questions.length - 1, current + 1))}>
+                <Button
+                  disabled={saving || submitting}
+                  onClick={() => {
+                    if (isPractice && answers[question.id] === undefined) {
+                      setError("Silakan pilih jawaban terlebih dahulu sebelum melanjutkan.");
+                      return;
+                    }
+                    setError("");
+                    setIndex((current) => Math.min(attempt.questions.length - 1, current + 1));
+                  }}
+                >
                   Berikutnya <ChevronRight size={16}/>
                 </Button>
               )}
@@ -276,6 +291,20 @@ function TestInner() {
           </div>
         </div>
       </main>
+      {confirmSubmit && (
+        <div className="dialog-backdrop" role="presentation">
+          <div className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="submit-confirm-title">
+            <h2 id="submit-confirm-title">Masih ada soal yang belum dijawab!</h2>
+            <p style={{ color: "var(--muted)", marginBottom: 0 }}>
+              Kamu masih memiliki {unansweredCount} soal yang belum dijawab. Apakah kamu yakin ingin mengirim jawaban sekarang?
+            </p>
+            <div className="dialog-actions">
+              <Button variant="outline" onClick={() => setConfirmSubmit(false)}>Kembali Mengerjakan</Button>
+              <Button onClick={() => { setConfirmSubmit(false); void submit(); }}>Tetap Kirim</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

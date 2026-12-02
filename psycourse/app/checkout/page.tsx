@@ -45,13 +45,26 @@ interface PaymentTransaction {
   instruction?: PaymentInstructionData;
 }
 
+async function readJsonSafely<T>(response: Response): Promise<T | null> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
 function CheckoutInner() {
   const params = useSearchParams();
   const router = useRouter();
   const [, startTransition] = useTransition();
 
   const selected =
-    packages.find((p) => p.id === params.get("package")) || packages[2];
+    packages.find((p) =>
+      p.id === params.get("package") &&
+      (p.id === "single" || p.id === "premium"),
+    ) ?? null;
   const testId = params.get("testId");
 
   // Selection states
@@ -91,8 +104,8 @@ function CheckoutInner() {
           `/api/payments?paymentId=${encodeURIComponent(transaction.paymentId)}`,
           { cache: "no-store" },
         );
-        const result = await response.json();
-        if (response.ok && result.data) {
+        const result = await readJsonSafely<{ data?: PaymentTransaction }>(response);
+        if (response.ok && result?.data) {
           const nextStatus = result.data.status;
           if (nextStatus !== transaction.status) {
             setTransaction((prev) =>
@@ -130,10 +143,14 @@ function CheckoutInner() {
         `/api/payments?paymentId=${encodeURIComponent(transaction.paymentId)}`,
         { cache: "no-store" },
       );
-      const result = await response.json();
+      const result = await readJsonSafely<{
+        data?: PaymentTransaction;
+        error?: { message?: string };
+      }>(response);
       if (!response.ok) {
-        throw new Error(result.error?.message || "Gagal memeriksa status pembayaran.");
+        throw new Error(result?.error?.message || "Gagal memeriksa status pembayaran.");
       }
+      if (!result?.data) throw new Error("Pembayaran sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.");
       setTransaction((prev) =>
         prev
           ? {
@@ -167,6 +184,9 @@ function CheckoutInner() {
     setError("");
 
     try {
+      if (!selected) {
+        throw new Error("Paket tidak ditemukan. Silakan pilih paket yang tersedia.");
+      }
       if (!["single", "premium"].includes(selected.id)) {
         throw new Error("Paket ini belum mendukung pembayaran online.");
       }
@@ -219,7 +239,13 @@ function CheckoutInner() {
         tokenUrl.searchParams.set("card_cvv", cardCvv);
 
         const tokenRes = await fetch(tokenUrl.toString(), { method: "GET" });
-        const tokenJson = await tokenRes.json();
+        const tokenJson = await readJsonSafely<{
+          status_code?: string;
+          token_id?: string;
+          status_message?: string;
+          validation_messages?: string[];
+        }>(tokenRes);
+        if (!tokenJson) throw new Error("Pembayaran sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.");
 
         if (tokenJson.status_code !== "200" || !tokenJson.token_id) {
           throw new Error(
@@ -249,15 +275,21 @@ function CheckoutInner() {
         }),
       });
 
-      const result = await response.json();
+      const result = await readJsonSafely<{
+        data?: PaymentTransaction;
+        message?: string;
+        error?: { message?: string };
+      }>(response);
 
       if (!response.ok) {
+        if (response.status >= 500) throw new Error("Pembayaran sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.");
         throw new Error(
-          result.error?.message ||
-            result.message ||
+          result?.error?.message ||
+            result?.message ||
             "Gagal membuat transaksi pembayaran.",
         );
       }
+      if (!result?.data) throw new Error("Pembayaran sedang tidak tersedia. Silakan coba kembali beberapa saat lagi.");
 
       const paymentData = result.data as PaymentTransaction;
       setTransaction(paymentData);
@@ -313,6 +345,15 @@ function CheckoutInner() {
 
       <main className="app-main">
         <div className="container">
+          {!selected ? (
+            <div className="empty-state" style={{ maxWidth: 700, margin: "40px auto" }}>
+              <div className="empty-icon"><AlertCircle /></div>
+              <h2>Paket tidak ditemukan</h2>
+              <p>Paket tidak ditemukan. Silakan pilih paket yang tersedia.</p>
+              <Button href="/packages">Kembali ke paket</Button>
+            </div>
+          ) : (
+            <>
           <PageIntro
             eyebrow="Selesaikan pembelianmu"
             title="Selesaikan Pembayaran."
@@ -1011,6 +1052,8 @@ function CheckoutInner() {
               </div>
             </aside>
           </div>
+            </>
+          )}
         </div>
       </main>
     </div>
