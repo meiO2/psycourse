@@ -117,6 +117,7 @@ const { dbMock, txMock, accessMock, state, testQuestions } = vi.hoisted(() => {
       findFirst: vi.fn(async () => state.test),
     },
     attempt: {
+      count: vi.fn(async () => 0),
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) => {
         if (!state.attempt || state.attempt.id !== where.id || state.attempt.userId !== where.userId) return null;
         return attemptWithTest();

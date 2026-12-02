@@ -22,6 +22,7 @@ type AttemptPayload = {
     deadlineAt: string | null;
     selesaiPada?: string | null;
     totalSoal: number;
+    resmi?: boolean;
     skor?: number | null;
   };
   test: {
@@ -236,6 +237,11 @@ function TestInner() {
             )}
           </div>
 
+          {attempt.attempt.resmi === false && !isPractice && (
+            <p role="status" style={{ background: "#fffaeb", border: "1px solid #fedf89", color: "#93370d", borderRadius: 12, padding: "12px 16px", fontSize: 14, margin: "0 0 16px" }}>
+              Kamu sudah pernah mengerjakan tes ini. Percobaan ini bukan percobaan resmi dan tidak menggantikan hasil resmi sebelumnya.
+            </p>
+          )}
           <div className="question-card">
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--muted)" }}>
               <span>Soal {index + 1} dari {attempt.questions.length}</span>

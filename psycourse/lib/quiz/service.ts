@@ -167,6 +167,13 @@ export async function startAttempt(userId: string, slug: string) {
       include,
     });
   }, { isolationLevel: "ReadCommitted" });
+  // "Satu percobaan resmi": only the first attempt of a test counts as official.
+  // Practice banks are repeatable by design, so they are never flagged.
+  const earlierAttempts = test.tipe === "PRACTICE"
+    ? 0
+    : await db.attempt.count({
+        where: { userId, testId: test.id, id: { not: attempt.id }, mulaiPada: { lt: attempt.mulaiPada } },
+      });
   return {
     attempt: {
       id: attempt.id,
@@ -174,6 +181,7 @@ export async function startAttempt(userId: string, slug: string) {
       mulaiPada: attempt.mulaiPada,
       deadlineAt: attempt.deadlineAt,
       totalSoal: attempt.totalSoal,
+      resmi: earlierAttempts === 0,
     },
     test: { id: test.id, slug: test.slug, tipe: test.tipe, timerDetik: test.timerDetik, category: test.category },
     questions: test.questions.map(toPublicQuestion),
